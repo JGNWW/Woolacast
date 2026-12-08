@@ -219,6 +219,9 @@ class DetailViewModel(
      * heeft, plus een zoekopdracht op de naam van de maker.
      */
     private fun findSimilar(podcast: Podcast) {
+        // Voor een show die je volgt: omschrijving en genre onthouden, want
+        // daar leest Ontdek je smaak uit af. Volg je hem niet, dan gebeurt er niets.
+        viewModelScope.launch { store.rememberAbout(podcast.id, podcast.description, podcast.genre) }
         val repository = reco ?: return
         if (_state.value.similar.isNotEmpty()) return
         viewModelScope.launch {
@@ -267,7 +270,9 @@ class DetailViewModel(
                 title = podcast.title,
                 publisher = podcast.publisher,
                 artworkUrl = podcast.artworkUrl,
-                feedUrl = podcast.feedUrl
+                feedUrl = podcast.feedUrl,
+                about = podcast.description?.take(600),
+                genre = podcast.genre
             )
         )
     }

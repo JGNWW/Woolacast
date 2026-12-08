@@ -221,7 +221,59 @@ luistert", "Veel geluisterd in True crime". Een voorstel zonder uitleg is een go
 Op de pagina van een podcast is het profiel die ene show: zijn genre, zijn maker
 en de woorden uit titel en omschrijving. Dezelfde maker weegt daar het zwaarst,
 en die shows staan zelden samen in één lijst, dus die haalt een zoekopdracht op
-de naam van de maker erbij.
+de naam van de maker erbij. Shows die in hetzelfde tipartikel genoemd worden
+("vijf podcasttips over vroeger") komen er ook bij: een redactie legt een
+verband dat geen genre vangt.
+
+### Wat je doet, niet alleen wat je volgt
+
+Het profiel leest ook wat je **luistert**. Per show telt de app hoeveel
+afleveringen je begon en uitluisterde (elke aflevering één keer). Volgen telt
+drie, elke uitgeluisterde aflevering één erbij (tot zes), half beluisterd een
+halve. Een show die je al een maand volgt maar nooit aanzet, terwijl je wel in
+de app luistert, zakt naar één: dat is een voornemen, geen smaak. Wat je luistert
+zonder het te volgen, telt ook mee. Van gevolgde shows bewaart de app het begin
+van de omschrijving; woorden daaruit wegen lichter mee dan woorden uit titels.
+
+**Niet voor mij.** Elk voorstel heeft een kruisje. Wat je wegveegt komt niet
+terug, en zijn maker en genre zakken wat. Terugzetten kan meteen eronder.
+
+**Wie nog niets volgt** krijgt eerst de vraag naar zijn smaak: een paar genres
+aanwijzen. Die tellen als twee gevolgde shows, dus ook later nog; via "Pas aan"
+stuur je ze bij.
+
+### Meer bronnen dan de lijst
+
+Alleen de hitlijst van je eigen genres levert steeds dezelfde grote namen op.
+Daarom komen de kandidaten nu ook uit:
+
+- **Tips van de media**, die vaak in geen lijst staan ("Getipt door NOS");
+- **Apple's "Nieuwe programma's"** ("Nieuw in True crime");
+- **verkenners**: op plek vier en negen staat iets uit een genre dat je niet
+  luistert en niet wegveegde ("Eens iets anders: Comedy").
+
+### Nieuwe blokken op Ontdek
+
+- **Groot elders, nog niet hier.** De dataset heeft per genre de ranglijst van
+  elk land. Ontdek legt die van jouw twee grootste genres in een paar buurlanden
+  (voor NL: België, VK, VS) naast die van hier. Wat daar in de top 30 staat en
+  hier ontbreekt of minstens vier keer zo laag staat, komt erin: "Nr. 3 in
+  Duitsland, hier 62". De landen wisselen elkaar af. Alleen de winnaars worden
+  opgezocht, in één aanroep.
+- **Afleveringen voor jou.** Apple's afleveringenlijsten van jouw genres, om de
+  beurt per genre, zonder shows die je al hebt. Te filteren op lengte: kort
+  (< 20 min), 20–45 min, lang.
+- **Stijgers in jouw genres.** De stijgers uit de genrelijsten waar jij in
+  luistert; de algemene rij toont ze daarna niet nog eens.
+
+De volgorde van de blokken past zich aan. De app telt per blok hoe vaak je er
+iets opent; na acht tikken schuift wat je het meest gebruikt omhoog. Niets
+verdwijnt, het zakt alleen. Zoeken staat altijd bovenaan, landen en categorieën
+altijd onderaan.
+
+Alles daarvan staat in hetzelfde JSON-bestand op het toestel. Naar buiten gaan
+alleen opzoekingen in de catalogus (welk genre, welke show hoort bij dit id),
+nooit iets over jou.
 
 ## Tips van de media
 

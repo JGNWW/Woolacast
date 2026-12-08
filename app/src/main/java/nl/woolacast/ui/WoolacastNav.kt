@@ -284,7 +284,7 @@ fun WoolacastNav(container: AppContainer) {
             navigation(startDestination = Tab.DISCOVER.home, route = Tab.DISCOVER.route) {
                 composable(Tab.DISCOVER.home) {
                     val discoverViewModel: DiscoverViewModel = viewModel(
-                        factory = viewModelFactory { initializer { DiscoverViewModel(container.dataset, container.reco) } }
+                        factory = viewModelFactory { initializer { DiscoverViewModel(container.dataset, container.reco, container.store) } }
                     )
                     DiscoverScreen(
                         viewModel = discoverViewModel,
