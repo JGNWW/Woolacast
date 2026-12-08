@@ -1,6 +1,16 @@
 package nl.woolacast.ui.common
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,17 +42,46 @@ fun SuggestionRow(
     suggestions: List<Suggestion>,
     onOpen: (showId: String, feedUrl: String?, title: String) -> Unit,
     modifier: Modifier = Modifier,
-    subtitle: String? = null
+    /** Gezet: een tik geeft het hele voorstel, voor tegels die geen show zijn (een aflevering). */
+    onOpenEntry: ((Suggestion) -> Unit)? = null,
+    subtitle: String? = null,
+    /** Gezet: elke tegel krijgt een kruisje om hem weg te vegen. */
+    onDismiss: ((Suggestion) -> Unit)? = null,
+    /** Een woordje rechts naast de titel, zoals "Pas aan". */
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+    /** De tekst onder een tegel; standaard de reden. */
+    caption: (Suggestion) -> String = { it.reason },
+    /** Iets tussen de kop en de tegels, zoals een filter. */
+    between: (@Composable () -> Unit)? = null,
+    /** Gezet: bij een lege rij blijft de kop staan, met deze tekst eronder. */
+    emptyText: String? = null
 ) {
-    if (suggestions.isEmpty()) return
+    if (suggestions.isEmpty() && emptyText == null) return
     Column(modifier = modifier) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = 16.sp, fontWeight = FontWeight.Bold
-            ),
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = if (subtitle == null) 10.dp else 2.dp)
-        )
+        androidx.compose.foundation.layout.Row(
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = if (subtitle == null) 10.dp else 2.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 16.sp, fontWeight = FontWeight.Bold
+                ),
+                modifier = Modifier.weight(1f)
+            )
+            if (action != null) {
+                Text(
+                    action,
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                        .clickable(enabled = onAction != null) { onAction?.invoke() }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+        }
         if (subtitle != null) {
             Text(
                 subtitle,
@@ -50,6 +89,16 @@ fun SuggestionRow(
                 color = LocalChartColors.current.muted,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp)
             )
+        }
+        between?.invoke()
+        if (suggestions.isEmpty() && emptyText != null) {
+            Text(
+                emptyText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+            return@Column
         }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 20.dp),
@@ -63,9 +112,35 @@ fun SuggestionRow(
                 Column(
                     modifier = Modifier
                         .width(116.dp)
-                        .clickable { onOpen(entry.id, entry.feedUrl, entry.title) }
+                        .clickable {
+                            if (onOpenEntry != null) onOpenEntry(suggestion)
+                            else onOpen(entry.id, entry.feedUrl, entry.title)
+                        }
                 ) {
-                    Artwork(entry.artworkUrl, 116.dp, corner = 14.dp)
+                    Box {
+                        Artwork(entry.artworkUrl, 116.dp, corner = 14.dp)
+                        if (onDismiss != null) {
+                            // Klein, maar met een vinger te raken: het vlak is groter dan het teken.
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(36.dp)
+                                    .clickable { onDismiss(suggestion) }
+                                    .semantics { contentDescription = "Niet voor mij: ${entry.title}" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.55f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(WoolIcons.Close, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(7.dp))
                     Text(
                         entry.title,
@@ -75,7 +150,7 @@ fun SuggestionRow(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        suggestion.reason,
+                        caption(suggestion),
                         fontSize = 11.sp,
                         color = LocalChartColors.current.muted,
                         maxLines = 2,

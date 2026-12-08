@@ -71,7 +71,7 @@ class AppContainer(context: Context) {
     val liveTips = LiveTipsReader(feedClient, catalogApi)
 
     /** Voorstellen op grond van je eigen bibliotheek, gerekend op het toestel. */
-    val reco = RecoRepository(chartRepository, catalogApi, store)
+    val reco = RecoRepository(chartRepository, catalogApi, store, chartsDataset)
 
     val dataset: ChartsDataset get() = chartsDataset
 
@@ -104,7 +104,15 @@ class AppContainer(context: Context) {
         context = context,
         resumePosition = { episodeId -> store.progress.value[episodeId] ?: 0L },
         onProgress = { episodeId, positionMs, durationMs, periodic ->
-            store.rememberProgress(episodeId, positionMs, durationMs, whilePlaying = periodic)
+            // De show erbij, zodat Ontdek leert wat je echt luistert.
+            val episode = player.state.value.episode?.takeIf { it.id == episodeId }
+                ?: store.queue.value.firstOrNull { it.id == episodeId }?.toEpisode()
+                ?: store.saved.value.firstOrNull { it.id == episodeId }?.toEpisode()
+                ?: store.download(episodeId)?.episode?.toEpisode()
+            store.rememberProgress(
+                episodeId, positionMs, durationMs, whilePlaying = periodic,
+                showId = episode?.showId, showTitle = episode?.showTitle.orEmpty()
+            )
         },
         nextInQueue = { store.queue.value.firstOrNull()?.toEpisode() },
         consumeQueued = { episodeId -> store.removeFromQueue(episodeId) },

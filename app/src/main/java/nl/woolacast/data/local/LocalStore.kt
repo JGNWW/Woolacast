@@ -36,7 +36,34 @@ data class FollowedShow(
     /** Datum waarop je de show ging volgen; wat daarna verschijnt, is nieuw. */
     val followedAt: String? = null,
     /** Een melding bij een nieuwe aflevering; standaard uit. */
-    val notifyNew: Boolean = false
+    val notifyNew: Boolean = false,
+    /** Het begin van de omschrijving van de show: de woorden waaruit Ontdek je smaak afleest. */
+    val about: String? = null,
+    /** Het genre volgens de catalogus, zodat Ontdek het niet hoeft op te zoeken. */
+    val genre: String? = null
+)
+
+/**
+ * Hoeveel je van een show echt luistert. Volgen zegt wat je van plan was;
+ * uitluisteren zegt wat je doet.
+ */
+@Serializable
+data class ListenedShow(
+    val title: String = "",
+    /** Afleveringen die je uitluisterde. */
+    val finished: Int = 0,
+    /** Afleveringen waar je aan begon (meer dan een halve minuut). */
+    val started: Int = 0,
+    /** Datum van de laatste keer. */
+    val lastAt: String? = null
+)
+
+/** Een voorstel dat je wegveegde, met wat nodig is om er minder van te krijgen. */
+@Serializable
+data class DismissedShow(
+    val id: String,
+    val publisher: String = "",
+    val genre: String? = null
 )
 
 /**
@@ -200,7 +227,17 @@ private data class StoreData(
     /** Uit Nieuw weggeveegd; dat is niet hetzelfde als beluisterd. De nieuwste achteraan. */
     val hiddenNew: List<String> = emptyList(),
     /** Afleveringen waar al een melding over ging. De nieuwste achteraan. */
-    val notifiedNew: List<String> = emptyList()
+    val notifiedNew: List<String> = emptyList(),
+    /** Per show hoeveel je ervan luisterde. */
+    val listenedShows: Map<String, ListenedShow> = emptyMap(),
+    /** Afleveringen die al als begonnen geteld zijn, zodat een tweede keer niet dubbel telt. */
+    val startedEpisodes: List<String> = emptyList(),
+    /** Voorstellen die je wegveegde, de nieuwste achteraan. */
+    val dismissedReco: List<DismissedShow> = emptyList(),
+    /** De genres (Apple-id) die je zelf aanwees, voor wie nog niets volgt. */
+    val likedGenres: List<Int> = emptyList(),
+    /** Per blok op Ontdek hoe vaak je daar iets opende; dat bepaalt de volgorde. */
+    val discoverTaps: Map<String, Int> = emptyMap()
 )
 
 /**
@@ -272,6 +309,18 @@ class LocalStore(private val file: File) {
 
     private val _hiddenNew = MutableStateFlow<Set<String>>(emptySet())
     val hiddenNew: StateFlow<Set<String>> = _hiddenNew.asStateFlow()
+
+    private val _listenedShows = MutableStateFlow<Map<String, ListenedShow>>(emptyMap())
+    val listenedShows: StateFlow<Map<String, ListenedShow>> = _listenedShows.asStateFlow()
+
+    private val _dismissedReco = MutableStateFlow<List<DismissedShow>>(emptyList())
+    val dismissedReco: StateFlow<List<DismissedShow>> = _dismissedReco.asStateFlow()
+
+    private val _likedGenres = MutableStateFlow<List<Int>>(emptyList())
+    val likedGenres: StateFlow<List<Int>> = _likedGenres.asStateFlow()
+
+    private val _discoverTaps = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val discoverTaps: StateFlow<Map<String, Int>> = _discoverTaps.asStateFlow()
 
     private val _theme = MutableStateFlow("system")
     val theme: StateFlow<String> = _theme.asStateFlow()
@@ -479,12 +528,16 @@ class LocalStore(private val file: File) {
         positionMs: Long,
         durationMs: Long,
         /** De vaste tik tijdens het spelen: die mag wat langer op schijf wachten. */
-        whilePlaying: Boolean = false
+        whilePlaying: Boolean = false,
+        /** De show waar de aflevering bij hoort; daarmee leert Ontdek wat je echt luistert. */
+        showId: String? = null,
+        showTitle: String = ""
     ): Boolean {
         if (positionMs < 30_000L) return false
         val finished = durationMs > 0L && positionMs > durationMs - 60_000L
         mutate(if (whilePlaying && !finished) PLAYING_WRITE_MS else WRITE_MS) { data ->
-            data.copy(
+            val counted = countListening(data, episodeId, finished, showId, showTitle)
+            counted.copy(
                 progress = if (finished) data.progress - episodeId else data.progress + (episodeId to positionMs),
                 listened = if (finished) (data.listened - episodeId + episodeId).takeLast(LISTENED_KEPT) else data.listened,
                 downloads = if (finished) data.downloads[episodeId]?.let { record ->
@@ -493,6 +546,70 @@ class LocalStore(private val file: File) {
             )
         }
         return finished
+    }
+
+    /**
+     * Telt een aflevering mee voor zijn show: één keer als begonnen, één keer
+     * als uitgeluisterd. Een tweede keer luisteren telt niet opnieuw, anders
+     * weegt één favoriete aflevering zwaarder dan een hele show.
+     */
+    private fun countListening(
+        data: StoreData,
+        episodeId: String,
+        finished: Boolean,
+        showId: String?,
+        showTitle: String
+    ): StoreData {
+        if (showId.isNullOrBlank()) return data
+        val newStart = episodeId !in data.startedEpisodes
+        val newFinish = finished && episodeId !in data.listened
+        if (!newStart && !newFinish) return data
+        val before = data.listenedShows[showId] ?: ListenedShow()
+        val after = before.copy(
+            title = showTitle.ifBlank { before.title },
+            started = before.started + if (newStart) 1 else 0,
+            finished = before.finished + if (newFinish) 1 else 0,
+            lastAt = LocalDate.now().toString()
+        )
+        return data.copy(
+            listenedShows = data.listenedShows + (showId to after),
+            startedEpisodes = if (newStart) (data.startedEpisodes + episodeId).takeLast(LISTENED_KEPT)
+            else data.startedEpisodes
+        )
+    }
+
+    /* ---- ontdekken ---- */
+
+    /** Een voorstel wegvegen: het komt niet terug, en wat erop lijkt zakt wat. */
+    suspend fun dismissReco(show: DismissedShow) = mutate { data ->
+        data.copy(dismissedReco = (data.dismissedReco.filterNot { it.id == show.id } + show).takeLast(DISMISSED_KEPT))
+    }
+
+    /** Een weggeveegd voorstel terughalen, voor wie zich vergiste. */
+    suspend fun undismissReco(showId: String) = mutate { data ->
+        if (data.dismissedReco.none { it.id == showId }) data
+        else data.copy(dismissedReco = data.dismissedReco.filterNot { it.id == showId })
+    }
+
+    suspend fun setLikedGenres(genreIds: List<Int>) = mutate { it.copy(likedGenres = genreIds.distinct()) }
+
+    /** Iets geopend vanuit een blok op Ontdek. */
+    suspend fun countDiscoverTap(section: String) = mutate { data ->
+        data.copy(discoverTaps = data.discoverTaps + (section to (data.discoverTaps[section] ?: 0) + 1))
+    }
+
+    /**
+     * Onthoudt omschrijving en genre van een gevolgde show, zodat Ontdek er
+     * zonder extra opzoeking iets mee kan. Wie de show niet volgt: niets.
+     */
+    suspend fun rememberAbout(showId: String, about: String?, genre: String?) = mutate { data ->
+        val show = data.follows.firstOrNull { it.id == showId } ?: return@mutate data
+        val shortAbout = about?.take(ABOUT_KEPT)?.takeIf { it.isNotBlank() } ?: show.about
+        val newGenre = genre?.takeIf { it.isNotBlank() } ?: show.genre
+        if (shortAbout == show.about && newGenre == show.genre) data
+        else data.copy(follows = data.follows.map {
+            if (it.id == showId) it.copy(about = shortAbout, genre = newGenre) else it
+        })
     }
 
     /* ---- downloads ---- */
@@ -651,6 +768,10 @@ class LocalStore(private val file: File) {
         _orphans.value = data.orphans
         _feedChecks.value = data.feedChecks
         _hiddenNew.value = data.hiddenNew.toSet()
+        _listenedShows.value = data.listenedShows
+        _dismissedReco.value = data.dismissedReco
+        _likedGenres.value = data.likedGenres
+        _discoverTaps.value = data.discoverTaps
     }
 
     private companion object {
@@ -673,5 +794,11 @@ class LocalStore(private val file: File) {
 
         /** Zoveel makers onthouden we hun gezicht van. */
         const val MAKER_FACES_KEPT = 200
+
+        /** Zoveel weggeveegde voorstellen onthouden we. */
+        const val DISMISSED_KEPT = 300
+
+        /** Zoveel tekens van een omschrijving zijn genoeg om een smaak uit af te lezen. */
+        const val ABOUT_KEPT = 600
     }
 }

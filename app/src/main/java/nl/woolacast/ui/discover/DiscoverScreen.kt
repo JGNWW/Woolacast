@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +27,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -33,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,6 +46,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import nl.woolacast.data.dataset.DatasetMover
 import nl.woolacast.data.dataset.MediaTip
+import nl.woolacast.data.reco.Discovery
+import nl.woolacast.data.reco.Length
 import nl.woolacast.domain.Catalog
 import nl.woolacast.domain.Category
 import nl.woolacast.domain.Country
@@ -51,6 +59,7 @@ import nl.woolacast.ui.common.PageTitle
 import nl.woolacast.ui.common.SectionHeader
 import nl.woolacast.ui.common.SuggestionRow
 import nl.woolacast.ui.common.WoolIcons
+import nl.woolacast.ui.common.minutes
 import nl.woolacast.ui.common.shortDate
 import nl.woolacast.ui.tips.OutletMark
 import nl.woolacast.ui.theme.LocalChartColors
@@ -85,6 +94,14 @@ fun DiscoverScreen(
     // Het land waar de categorietegels op slaan. Begint bij het land van de
     // hitlijsten en blijft staan zolang je op Ontdek bent.
     var tileCountry by rememberSaveable(countryCode) { mutableStateOf(countryCode) }
+    // Wat je opent, telt mee voor de volgorde van de blokken.
+    val openFrom: (DiscoverSection, String, String?, String) -> Unit = { section, id, feed, title ->
+        viewModel.opened(section)
+        onOpenPodcast(id, feed, title)
+    }
+    val countryLabel = Catalog.country(countryCode).label
+    // Wie in een genre van jou steeg, staat al in die rij; niet twee keer tonen.
+    val mineIds = state.myMovers.map { it.source + it.id }.toSet()
 
     Column(modifier = modifier.fillMaxSize()) {
         MarkBar {
@@ -116,8 +133,18 @@ fun DiscoverScreen(
                 }
             }
 
-            if (state.tips.isNotEmpty()) {
-                item {
+            for (section in state.order) when (section) {
+                DiscoverSection.TASTE -> if (!state.hasLibrary) item(key = "taste") {
+                    TasteCard(
+                        chosen = state.likedGenres,
+                        hasLibrary = false,
+                        onSave = viewModel::saveTaste,
+                        onClose = null,
+                        modifier = Modifier.padding(bottom = 20.dp)
+                    )
+                }
+
+                DiscoverSection.TIPS -> if (state.tips.isNotEmpty()) item(key = "tips") {
                     SectionHeader(
                         "Tips van de media",
                         action = if (state.tipCount > state.tips.size) "Alle ${state.tipCount}" else "Alles",
@@ -132,60 +159,130 @@ fun DiscoverScreen(
                         // adres en show-id gelijk.
                         itemsIndexed(state.tips) { index, tip ->
                             TipCard(tip) {
-                                tip.showId?.let { onOpenPodcast(it, tip.feedUrl, tip.showTitle.orEmpty()) }
+                                tip.showId?.let { openFrom(DiscoverSection.TIPS, it, tip.feedUrl, tip.showTitle.orEmpty()) }
                             }
                         }
                     }
                     Spacer(Modifier.height(20.dp))
                 }
-            }
 
-            if (state.forYou.isNotEmpty()) {
-                item {
-                    SuggestionRow(
-                        title = "Misschien vind je dit leuk",
-                        subtitle = "Op grond van wat je volgt en bewaard hebt, berekend op je toestel",
-                        suggestions = state.forYou,
-                        onOpen = onOpenPodcast,
-                        modifier = Modifier.padding(bottom = 20.dp)
-                    )
-                }
-            }
-
-            item {
-                SectionHeader(
-                    "Grootste stijgers",
-                    action = "${Catalog.country(countryCode).label} \u00b7 sinds gisteren"
-                )
-                if (state.movers.isEmpty()) {
-                    Text(
-                        if (state.loading) "Stijgers laden…"
-                        else "Nog geen stijgers voor ${Catalog.country(countryCode).label}: daarvoor zijn twee vastgelegde dagen nodig.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp)
-                    )
-                } else {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(state.movers.take(20), key = { it.source + it.id }) { mover ->
-                            MoverCard(
-                                mover = mover,
-                                onOpen = {
-                                    mover.showId?.let { onOpenPodcast(it, mover.feedUrl, mover.title) }
-                                },
-                                // Het merkje opent de lijst waarin hij steeg, voor
-                                // dit land: dat is de lijst die het cijfer verklaart.
-                                onOpenGenre = { category ->
-                                    onPick(Catalog.country(countryCode), category)
-                                }
+                DiscoverSection.FOR_YOU -> {
+                    if (state.editingTaste && state.hasLibrary) item(key = "taste-edit") {
+                        TasteCard(
+                            chosen = state.likedGenres,
+                            hasLibrary = true,
+                            onSave = viewModel::saveTaste,
+                            onClose = { viewModel.editTaste(false) },
+                            modifier = Modifier.padding(bottom = 20.dp)
+                        )
+                    }
+                    if (state.forYou.isNotEmpty() || state.lastDismissed != null) item(key = "forYou") {
+                        SuggestionRow(
+                            title = "Misschien vind je dit leuk",
+                            subtitle = if (state.hasLibrary) "Op grond van wat je volgt, luistert en bewaart, berekend op je toestel"
+                            else "Op grond van de genres die je koos, berekend op je toestel",
+                            suggestions = state.forYou,
+                            onOpen = { id, feed, title -> openFrom(DiscoverSection.FOR_YOU, id, feed, title) },
+                            onDismiss = viewModel::dismiss,
+                            action = if (state.editingTaste) null else "Pas aan",
+                            onAction = { viewModel.editTaste(true) },
+                            emptyText = "Alles weggeveegd. Hierna rekent Ontdek opnieuw.",
+                            modifier = Modifier.padding(bottom = if (state.lastDismissed == null) 20.dp else 6.dp)
+                        )
+                        state.lastDismissed?.let { gone ->
+                            UndoLine(
+                                title = gone.entry.title,
+                                onUndo = viewModel::undoDismiss,
+                                onClose = viewModel::forgetDismissed,
+                                modifier = Modifier.padding(bottom = 14.dp)
                             )
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+
+                DiscoverSection.EPISODES -> if (state.episodes.isNotEmpty()) item(key = "episodes") {
+                    SuggestionRow(
+                        title = "Afleveringen voor jou",
+                        subtitle = "Uit Apple's afleveringenlijsten van ${state.myGenres.take(2).joinToString(" en ")}",
+                        suggestions = state.episodesShown,
+                        onOpen = { _, _, _ -> },
+                        onOpenEntry = { suggestion ->
+                            val entry = suggestion.entry
+                            entry.showId?.let { openFrom(DiscoverSection.EPISODES, it, entry.feedUrl, entry.publisher) }
+                        },
+                        caption = { suggestion ->
+                            val entry = suggestion.entry
+                            listOfNotNull(
+                                entry.publisher.takeIf { it.isNotBlank() },
+                                listOfNotNull(suggestion.reason, minutes(entry.durationMillis)).joinToString(" · ")
+                            ).joinToString("\n")
+                        },
+                        between = {
+                            LengthChips(
+                                chosen = state.length,
+                                onChoose = viewModel::setLength,
+                                modifier = Modifier.padding(bottom = 10.dp)
+                            )
+                        },
+                        emptyText = "Geen afleveringen van deze lengte in jouw lijsten.",
+                        modifier = Modifier.padding(bottom = 20.dp)
+                    )
+                }
+
+                DiscoverSection.ABROAD -> if (state.abroad.isNotEmpty()) item(key = "abroad") {
+                    SuggestionRow(
+                        title = "Groot elders, nog niet hier",
+                        subtitle = "Hoog in de lijsten van ${Discovery.neighboursOf(countryCode).joinToString(", ") { Catalog.country(it).label }} " +
+                            "in jouw genres; in $countryLabel niet of veel lager",
+                        suggestions = state.abroad,
+                        onOpen = { id, feed, title -> openFrom(DiscoverSection.ABROAD, id, feed, title) },
+                        onDismiss = viewModel::dismiss,
+                        modifier = Modifier.padding(bottom = 20.dp)
+                    )
+                }
+
+                DiscoverSection.MY_MOVERS -> if (state.myMovers.isNotEmpty()) item(key = "myMovers") {
+                    SectionHeader(
+                        "Stijgers in jouw genres",
+                        action = state.myGenres.take(2).joinToString(" · ")
+                    )
+                    MoverRow(
+                        movers = state.myMovers.take(20),
+                        onOpen = { mover ->
+                            mover.showId?.let { openFrom(DiscoverSection.MY_MOVERS, it, mover.feedUrl, mover.title) }
+                        },
+                        onOpenGenre = { category -> onPick(Catalog.country(countryCode), category) }
+                    )
+                    Spacer(Modifier.height(16.dp))
+                }
+
+                DiscoverSection.MOVERS -> item(key = "movers") {
+                    SectionHeader(
+                        "Grootste stijgers",
+                        action = "$countryLabel \u00b7 sinds gisteren"
+                    )
+                    val movers = state.movers.filterNot { it.source + it.id in mineIds }
+                    if (movers.isEmpty()) {
+                        Text(
+                            if (state.loading) "Stijgers laden…"
+                            else "Nog geen stijgers voor $countryLabel: daarvoor zijn twee vastgelegde dagen nodig.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                    } else {
+                        MoverRow(
+                            movers = movers.take(20),
+                            onOpen = { mover ->
+                                mover.showId?.let { openFrom(DiscoverSection.MOVERS, it, mover.feedUrl, mover.title) }
+                            },
+                            // Het merkje opent de lijst waarin hij steeg, voor
+                            // dit land: dat is de lijst die het cijfer verklaart.
+                            onOpenGenre = { category -> onPick(Catalog.country(countryCode), category) }
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
             }
 
             item {
@@ -322,6 +419,164 @@ fun DiscoverScreen(
 }
 
 private fun Color.luminance(): Float = 0.299f * red + 0.587f * green + 0.114f * blue
+
+/** Een rij stijgers; dezelfde voor alle stijgers en voor die in jouw genres. */
+@Composable
+private fun MoverRow(
+    movers: List<DatasetMover>,
+    onOpen: (DatasetMover) -> Unit,
+    onOpenGenre: (Category) -> Unit
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(movers, key = { it.source + it.id }) { mover ->
+            MoverCard(mover = mover, onOpen = { onOpen(mover) }, onOpenGenre = onOpenGenre)
+        }
+    }
+}
+
+/**
+ * De vraag naar je smaak: een paar genres aanwijzen. Voor wie nog niets volgt
+ * is dat de enige manier om iets op maat te krijgen; wie al volgt, kan er zijn
+ * profiel mee bijsturen.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TasteCard(
+    chosen: List<Int>,
+    hasLibrary: Boolean,
+    onSave: (List<Int>) -> Unit,
+    onClose: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalChartColors.current
+    val picked = remember(chosen) { mutableStateListOf<Int>().apply { addAll(chosen) } }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (hasLibrary) "Stuur je voorstellen bij" else "Waar luister je graag naar?",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                )
+                Text(
+                    if (hasLibrary) "Deze genres tellen mee naast wat je volgt en luistert."
+                    else "Kies een paar genres. Ontdek rekent op je toestel; er gaat niets naar buiten.",
+                    fontSize = 12.sp,
+                    color = colors.muted,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+            if (onClose != null) IconAction(WoolIcons.Close, "Sluiten", onClose)
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Catalog.categories.filterNot { it.isAll }.forEach { category ->
+                val id = category.appleGenreId ?: return@forEach
+                val on = id in picked
+                Chip(
+                    label = category.label,
+                    selected = on,
+                    icon = WoolIcons.genre(id),
+                    onClick = { if (on) picked.remove(id) else picked.add(id) }
+                )
+            }
+        }
+        val changed = picked.toSet() != chosen.toSet()
+        Text(
+            when {
+                picked.isEmpty() && chosen.isEmpty() -> "Kies er minstens één"
+                changed -> "Klaar"
+                else -> "Opgeslagen"
+            },
+            style = MaterialTheme.typography.labelLarge,
+            color = if (changed) MaterialTheme.colorScheme.onPrimary else colors.muted,
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (changed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clickable(enabled = changed) { onSave(picked.toList()) }
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        )
+    }
+}
+
+/** De lengtekeuze boven "Afleveringen voor jou". */
+@Composable
+private fun LengthChips(chosen: Length, onChoose: (Length) -> Unit, modifier: Modifier = Modifier) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+    ) {
+        items(Length.entries.toList(), key = { it.name }) { length ->
+            Chip(label = length.label, selected = length == chosen, icon = null, onClick = { onChoose(length) })
+        }
+    }
+}
+
+@Composable
+private fun Chip(label: String, selected: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector?, onClick: () -> Unit) {
+    val isOn = selected
+    val ink = if (isOn) MaterialTheme.colorScheme.onPrimary else LocalChartColors.current.muted
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest)
+            .border(
+                1.dp,
+                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                RoundedCornerShape(999.dp)
+            )
+            .clickable(onClick = onClick)
+            .semantics { this.selected = isOn }
+            .padding(start = if (icon != null) 9.dp else 13.dp, end = 13.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        icon?.let { Icon(it, null, tint = ink, modifier = Modifier.size(15.dp)) }
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+    }
+}
+
+/** Na het wegvegen: wat er wegging, met de weg terug. */
+@Composable
+private fun UndoLine(title: String, onUndo: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "Weggehaald: $title. Je krijgt hierna minder van dit soort.",
+            fontSize = 12.sp,
+            color = LocalChartColors.current.muted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            "Terugzetten",
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onUndo)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        )
+        IconAction(WoolIcons.Close, "Melding sluiten", onClose)
+    }
+}
 
 /** Een tip als kaart: de podcast, het citaat uit het artikel, en wie het schreef. */
 @Composable
